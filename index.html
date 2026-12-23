@@ -4,7 +4,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>RAVIQONE POS 3.0</title>
+<title>RAVIQONE POS 4.0</title>
 <style>
 *{box-sizing:border-box}
 body{margin:0;background:#101114;color:#f5f5f5;font-family:Arial,sans-serif}
@@ -13,7 +13,7 @@ header{background:#191a1f;padding:18px;border-bottom:1px solid #444;display:flex
 main{max-width:1200px;margin:auto;padding:15px}
 nav{display:flex;gap:8px;flex-wrap:wrap;margin:15px 0}
 button,select,input{border:0;border-radius:8px;padding:11px;font-weight:bold}
-button{background:#d5ad55;color:#171717;cursor:pointer}
+button{background:#d5ad55;color:#171717;cursor:pointer;margin:3px}
 .secondary{background:#34363e;color:white}
 .danger{background:#9c3333;color:white}
 .card{background:#1b1d22;border:1px solid #35373e;border-radius:12px;padding:14px;margin:12px 0}
@@ -52,7 +52,7 @@ header,nav,main,#receipt h2{display:none!important}
 <body>
 <header>
  <div class="logo">RAVIQONE</div>
- <div>Restaurant Management System – POS 3.0</div>
+ <div>Restaurant Management System – POS 4.0</div>
 </header>
 
 <main>
@@ -90,8 +90,10 @@ header,nav,main,#receipt h2{display:none!important}
   <label>Nombre de clients</label>
   <input id="guests" type="number" min="1" value="2">
  </div>
+
  <h2>Menu</h2>
  <div class="card" id="menu"></div>
+
  <h2>Panier</h2>
  <div class="card">
   <div id="basket">Aucun article sélectionné.</div>
@@ -101,8 +103,28 @@ header,nav,main,#receipt h2{display:none!important}
   <button class="secondary" onclick="printReceipt()">IMPRIMER LE TICKET</button>
   <button class="danger" onclick="clearBasket()">VIDER LE PANIER</button>
  </div>
+
+ <h2>Encaissement en espèces</h2>
+ <div class="card">
+  <p>Table sélectionnée : <strong id="paymentTable">Table 001</strong></p>
+  <p>Montant à payer :</p>
+  <p class="total" id="amountDue">0 DH</p>
+
+  <label>Montant reçu du client (DH)</label>
+  <input id="amountReceived" type="number" min="0" step="0.01" placeholder="Exemple : 100">
+
+  <p>Monnaie à rendre :</p>
+  <p class="total" id="changeDue">0 DH</p>
+
+  <button onclick="payCash()">VALIDER LE PAIEMENT EN ESPÈCES</button>
+  <p><small>Le paiement concerne toutes les commandes actives de la table sélectionnée.</small></p>
+ </div>
+
  <h2>Commandes enregistrées</h2>
  <div id="history"></div>
+
+ <h2>Historique des paiements</h2>
+ <div id="paymentHistory"></div>
 </section>
 
 <section id="kitchen" class="hidden">
@@ -116,7 +138,8 @@ header,nav,main,#receipt h2{display:none!important}
  <div id="receiptContent"></div>
 </section>
 </main>
-<footer>RAVIQONE © 2026 – Version 3.0 – Prototype</footer>
+
+<footer>RAVIQONE © 2026 – Version 4.0 – Prototype</footer>
 
 <script>
 const products=[
@@ -139,10 +162,12 @@ let activeZone=0;
 let selectedTable="Table 001";
 let reservations=JSON.parse(localStorage.getItem("raviqone_reservations")||"{}");
 let orders=JSON.parse(localStorage.getItem("raviqone_orders")||"[]");
+let payments=JSON.parse(localStorage.getItem("raviqone_payments")||"[]");
 
 function saveData(){
  localStorage.setItem("raviqone_orders",JSON.stringify(orders));
  localStorage.setItem("raviqone_reservations",JSON.stringify(reservations));
+ localStorage.setItem("raviqone_payments",JSON.stringify(payments));
 }
 
 function showPage(page){
@@ -163,7 +188,87 @@ function tableStatus(name){
 }
 
 function tableTotal(name){
- return tableOrders(name).reduce((sum,o)=>sum+o.total,0);
+ return tableOrders(name).reduce((sum,o)=>sum+Number(o.total||0),0);
+}
+
+function calculateChange(){
+ const table=document.getElementById("table").value;
+ const due=tableTotal(table);
+ const received=Number(document.getElementById("amountReceived").value)||0;
+ const change=Math.max(0,received-due);
+
+ document.getElementById("paymentTable").textContent=table;
+ document.getElementById("amountDue").textContent=due.toFixed(2)+" DH";
+ document.getElementById("changeDue").textContent=change.toFixed(2)+" DH";
+}
+
+function payCash(){
+ const table=document.getElementById("table").value;
+ const active=tableOrders(table);
+ const due=tableTotal(table);
+ const received=Number(document.getElementById("amountReceived").value);
+
+ if(!active.length){
+  alert("Aucune commande active pour cette table.");
+  return;
+ }
+
+ if(!Number.isFinite(received)||received<due){
+  alert("Le montant reçu doit être supérieur ou égal au montant à payer.");
+  return;
+ }
+
+ if(!confirm("Confirmer le paiement en espèces de "+due.toFixed(2)+" DH ?")){
+  return;
+ }
+
+ const change=received-due;
+ const payment={
+  id:"PAY-"+Date.now(),
+  table:table,
+  amount:due,
+  received:received,
+  change:change,
+  method:"Espèces",
+  date:new Date().toLocaleString("fr-FR")
+ };
+
+ active.forEach(o=>{
+  o.closed=true;
+  o.paid=true;
+  o.paymentId=payment.id;
+ });
+
+ payments.unshift(payment);
+ delete reservations[table];
+ saveData();
+
+ document.getElementById("amountReceived").value="";
+ basket=[];
+ renderBasket();
+ renderAll();
+
+ alert(
+  "Paiement validé !\n"+
+  "Total : "+due.toFixed(2)+" DH\n"+
+  "Reçu : "+received.toFixed(2)+" DH\n"+
+  "Monnaie : "+change.toFixed(2)+" DH\n"+
+  table+" est maintenant libre."
+ );
+}
+
+function renderPaymentHistory(){
+ const area=document.getElementById("paymentHistory");
+ area.innerHTML=payments.slice(0,30).map(p=>`
+  <div class="card">
+   <strong>${p.table}</strong>
+   <p>Total payé : ${Number(p.amount).toFixed(2)} DH</p>
+   <p>Reçu : ${Number(p.received).toFixed(2)} DH</p>
+   <p>Monnaie rendue : ${Number(p.change).toFixed(2)} DH</p>
+   <p>Méthode : ${p.method}</p>
+   <small>${p.date}</small>
+  </div>
+ `).join("")||"<div class='card'>Aucun paiement enregistré.</div>";
 }
 
 function renderZones(){
@@ -190,7 +295,7 @@ function renderRoom(){
  tableNames.slice(start,end).map(name=>{
   const status=tableStatus(name);
   const amount=tableTotal(name);
-  const guests=tableOrders(name).reduce((s,o)=>s+o.guests,0);
+  const guests=tableOrders(name).reduce((s,o)=>s+Number(o.guests||0),0);
   return `<div class="table ${status}" onclick="openTable('${name}')">
    <b>${name.replace("Table ","")}</b>
    <small>${status==="free"?"LIBRE":status==="busy"?"OCCUPÉE":"RÉSERVÉE"}</small>
@@ -218,8 +323,8 @@ function openTable(name){
   if(confirm(name+" est occupée. Voulez-vous ajouter une commande ?")){
    showPage("pos");
   }else{
-   if(confirm("Voulez-vous clôturer cette table ?")){
-    closeTable(name);
+   if(confirm("Pour clôturer cette table, vous devez d'abord effectuer son paiement. Aller à la caisse ?")){
+    showPage("pos");
    }
   }
   return;
@@ -242,9 +347,10 @@ function reserveTable(name){
 }
 
 function closeTable(name){
- orders.forEach(o=>{
-  if(o.table===name&&!o.closed)o.closed=true;
- });
+ if(tableOrders(name).length){
+  alert("Impossible de clôturer cette table sans paiement.");
+  return;
+ }
  delete reservations[name];
  saveData();
  renderAll();
@@ -328,7 +434,9 @@ function sendOrder(){
  delete reservations[table];
  saveData();
  basket=[];
+ renderBasket();
  renderAll();
+ calculateChange();
  alert("Commande enregistrée sur cet appareil.");
 }
 
@@ -365,7 +473,7 @@ function renderHistory(){
  <div class="card">
   <strong>${o.table}</strong> – ${o.total} DH
   <small>${o.date}</small>
-  <p class="status">${o.closed?"Clôturée":o.status}</p>
+  <p class="status">${o.paid?"Payée":o.closed?"Clôturée":o.status}</p>
   ${!o.closed&&o.table!=="À emporter"?
   `<button class="danger" onclick="closeTable('${o.table}')">CLÔTURER LA TABLE</button>`:""}
  </div>`).join("")||"Aucune commande enregistrée.";
@@ -387,7 +495,16 @@ function renderAll(){
  renderRoom();
  renderOrders();
  renderHistory();
+ renderPaymentHistory();
+ calculateChange();
 }
+
+document.getElementById("table").addEventListener("change",()=>{
+ selectedTable=document.getElementById("table").value;
+ calculateChange();
+});
+
+document.getElementById("amountReceived").addEventListener("input",calculateChange);
 
 renderTableSelect();
 renderMenu();
